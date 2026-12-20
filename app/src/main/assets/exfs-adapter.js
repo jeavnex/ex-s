@@ -10,7 +10,7 @@
   var TRANSPARENT_POSTER = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
   var cancelAutostart = null;
   var activationTimer = null;
-  var remoteControl = null;
+  var localMenu = null, menuId = null;
   var catalogRequest = 0, detailRequest = 0;
   var favoriteControl = null;
   function siteUrl(value) {
@@ -194,7 +194,7 @@
   function activatePlayer(panelIndex) {
     if (cancelAutostart) cancelAutostart();
     if (window.EXSClosePlayer) window.EXSClosePlayer();
-    remoteControl = null;
+    localMenu = null; menuId = null;
     removeAdvertising();
     var panels = Array.from(document.querySelectorAll('.tab-pane'));
     var panel = panels[Number(panelIndex)] || panels.find(function (p) { return p.querySelector('iframe[src]'); }) || panels[0];
@@ -233,9 +233,22 @@
     var provider = absolute(iframe.getAttribute('src')) || 'встроенный iframe без src';
     emit('diagnostic', { message: 'Открыт ' + (text(trigger) || ('плеер ' + panelIndex)) + ': ' + provider });
     iframe.focus();
-    iframe.addEventListener('load', function () { if (!startCancelled) iframe.contentWindow.postMessage({ exsCommand: 'autostart' }, '*'); }, { once: true });
-    iframe.contentWindow.postMessage({ exsCommand: 'autostart' }, '*');
     var startCancelled = false;
+    function armProvider() {
+      if (!startCancelled && iframe.classList.contains('exs-frame-active'))
+        iframe.contentWindow.postMessage({ exsCommand: 'autostart' }, '*');
+    }
+    function mediaStatus(event) {
+      if (event.source !== iframe.contentWindow || !event.data) return;
+      if (event.data.exsMedia === 'ready') armProvider();
+      if (event.data.exsMedia === 'playing') {
+        startCancelled = true;
+        emit('diagnostic', { message: 'Встроенное видео: playing' });
+      }
+    }
+    window.addEventListener('message', mediaStatus);
+    iframe.addEventListener('load', armProvider, { once: true });
+    armProvider();
     var startAttempts = 0;
     cancelAutostart = function () { startCancelled = true; };
     function autoplay() {
@@ -247,6 +260,8 @@
         emit('diagnostic', { message: 'Автозапуск: воспроизведение подтверждено' });
         return;
       }
+      // Cross-origin providers have their own bounded startup loop.
+      if (!iframe.contentDocument) return;
       originalAction(iframe, 'play');
       if (startAttempts < 15) setTimeout(autoplay, 1500);
       else emit('diagnostic', { message: 'Автозапуск: таймаут; нажмите OK, проверьте журнал ошибок видео' });
@@ -282,18 +297,20 @@
     fullscreenButton.setAttribute('aria-label', 'Открыть оригинальный плеер на весь экран');
     fullscreenButton.style.cssText = 'position:fixed;left:0;top:0;width:48px;height:48px;z-index:2147483647;background:#152638;color:white;border:0;font-size:24px';
     fullscreenButton.onclick = function () {
-      originalAction(iframe, 'play');
+      fullscreenButton.hidden = true;
+      if (iframe.contentDocument && !startCancelled) originalAction(iframe, 'play');
       var request = iframe.requestFullscreen || iframe.webkitRequestFullscreen;
       if (!request) { emit('diagnostic', { message: 'Fullscreen API недоступен; оставлена кнопка оригинального плеера' }); return; }
       try {
         var result = request.call(iframe);
         if (result && result.catch) result.catch(function (e) {
           emit('diagnostic', { message: 'Fullscreen отклонён: ' + e.message });
-          fullscreenButton.hidden = false;
+          fullscreenButton.hidden = true;
         });
       } catch (e) { emit('diagnostic', { message: 'Fullscreen: ' + e.message }); }
     };
     document.body.appendChild(fullscreenButton);
+    setTimeout(function () { fullscreenButton.hidden = true; }, 2500);
     function fullscreenChanged() {
       var entered = !!(document.fullscreenElement || document.webkitFullscreenElement);
       fullscreenButton.hidden = entered;
@@ -310,6 +327,7 @@
       document.removeEventListener('fullscreenchange', fullscreenChanged);
       document.removeEventListener('webkitfullscreenchange', fullscreenChanged);
       window.removeEventListener('resize', fitOriginalPlayer);
+      window.removeEventListener('message', mediaStatus);
       fullscreenButton.remove(); window.EXSFitPlayer = null;
     };
     function inspectInnerVideo() {
@@ -337,7 +355,7 @@
       inspectInnerVideo();
       emit('playerReady', { provider: absolute(iframe.getAttribute('src')) || 'embedded-frame' });
       emit('fullscreenRequest');
-    }, 500);
+    }, 100);
     setTimeout(inspectInnerVideo, 1600);
     setTimeout(inspectInnerVideo, 3500);
   }
@@ -394,7 +412,7 @@
     if (activationTimer !== null) clearTimeout(activationTimer);
     sessionStorage.removeItem('exs-auth-mode');
     if (cancelAutostart) { cancelAutostart(); cancelAutostart = null; }
-    remoteControl = null;
+    localMenu = null; menuId = null;
     if (window.EXSClosePlayer) { window.EXSClosePlayer(); window.EXSClosePlayer = null; }
     document.documentElement.classList.remove('exs-login');
     var loginStyle = document.getElementById('exs-login-style'); if (loginStyle) loginStyle.remove();
@@ -459,37 +477,30 @@
     var frame = document.querySelector('iframe.exs-frame-active');
     if (!frame) return;
     if (cancelAutostart) cancelAutostart();
+    originalAction(frame, action);
+  }
+  function menuResult(data) {
+    if (!data || menuId === null || data.id !== menuId) return;
+    emit('playerMenu', {id:data.id, groups:data.groups, applied:data.applied});
+  }
+  window.addEventListener('message', function (event) {
+    if (!event.data || !event.data.exsMenuResult) return;
+    var frame = document.querySelector('iframe.exs-frame-active');
+    if (frame && frame.contentWindow === event.source) menuResult(event.data.exsMenuResult);
+  });
+  function playerMenu(data) {
+    var frame = document.querySelector('iframe.exs-frame-active');
+    if (!frame) return;
+    if (data.op === 'list') menuId = data.id;
+    if (data.id !== menuId) return;
     try {
-      var inner = frame.contentDocument;
-      if (action === 'pause' || action === 'play') { originalAction(frame, action); return; }
-      if (!inner && (action === 'controls' || action === 'video')) {
-        frame.contentWindow.postMessage({ exsCommand: action }, '*'); return;
+      if (frame.contentDocument && window.EXSMenu) {
+        if (data.op === 'list') localMenu = window.EXSMenu(frame.contentDocument);
+        if (localMenu) menuResult(localMenu(data));
+        return;
       }
-      if (inner && action === 'controls') {
-        var controls = Array.from(inner.querySelectorAll('button,select,[role="button"],[tabindex],[title]')).filter(function (node) {
-          var rect = node.getBoundingClientRect(); return rect.width > 8 && rect.height > 8 && !node.disabled;
-        });
-        remoteControl = controls.length ? { items: controls, index: 0 } : null;
-      } else if (action === 'video') {
-        if (remoteControl) remoteControl.items.forEach(function (node) { node.style.outline = ''; });
-        remoteControl = null;
-      }
-      else if (remoteControl) {
-        if (action === 'left' || action === 'right') remoteControl.index = (remoteControl.index + (action === 'left' ? -1 : 1) + remoteControl.items.length) % remoteControl.items.length;
-        if (action === 'toggle') {
-          var control = remoteControl.items[remoteControl.index];
-          if (control.tagName === 'SELECT' && control.options.length) {
-            control.selectedIndex = (control.selectedIndex + 1) % control.options.length;
-            control.dispatchEvent(new Event('change', { bubbles: true }));
-          } else control.click();
-          return;
-        }
-      } else { originalAction(frame, action); return; }
-      if (remoteControl) {
-        remoteControl.items.forEach(function (node, index) { node.style.outline = index === remoteControl.index ? '3px solid #35d4ff' : ''; });
-        var selected = remoteControl.items[remoteControl.index]; selected.tabIndex = 0; selected.focus();
-      }
-    } catch (_) { originalAction(frame, action); }
+    } catch (_) {}
+    frame.contentWindow.postMessage({exsMenu:data}, '*');
   }
   function authState() {
     var account = document.querySelector('a[href*="action=logout"],a[href*="/user/"]');
@@ -498,6 +509,7 @@
     return loggedIn;
   }
   function command(name, data) {
+    if (name === 'playerMenu') return playerMenu(data);
     if (name === 'favorite') return favorite(data);
     if (name === 'logout') {
       var link = document.querySelector('a[href*="action=logout"]');
@@ -527,7 +539,7 @@
   removeAdvertising();
   var pending = JSON.parse(sessionStorage.getItem(PENDING) || 'null');
   if (pending && pending.url && Date.now() - pending.at < 60000 && location.href.split('#')[0] === pending.url.split('#')[0]) {
-    sessionStorage.removeItem(PENDING); activationTimer = setTimeout(function () { activatePlayer(pending.player); }, 800);
+    sessionStorage.removeItem(PENDING); activationTimer = setTimeout(function () { activatePlayer(pending.player); }, 50);
   }
   var loggedIn = authState();
   if (sessionStorage.getItem('exs-auth-mode') && !loggedIn) login();

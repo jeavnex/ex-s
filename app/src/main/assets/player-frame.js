@@ -11,32 +11,7 @@
     var all = Array.from(document.querySelectorAll('video'));
     return all.find(function (v) { return v.currentSrc && !v.error; }) || all[0];
   }
-  var selected = null;
-  function selectControl(action) {
-    if (selected) selected.style.outline = '';
-    if (action === 'video') { selected = null; return; }
-    var controls = Array.from(document.querySelectorAll('button,select,[role="button"],[tabindex]')).filter(function (node) {
-      var rect = node.getBoundingClientRect();
-      return rect.width > 8 && rect.height > 8 && !node.disabled && !node.closest('a');
-    });
-    if (!controls.length) { selected = null; return; }
-    var index = controls.indexOf(selected);
-    if (action === 'toggle' && index >= 0) {
-      if (selected.tagName === 'SELECT' && selected.options.length) {
-        selected.selectedIndex = (selected.selectedIndex + 1) % selected.options.length;
-        selected.dispatchEvent(new Event('change', { bubbles: true }));
-      } else selected.click();
-    } else {
-      index = action === 'controls' || index < 0 ? 0 : (index + (action === 'left' ? -1 : 1) + controls.length) % controls.length;
-      selected = controls[index];
-    }
-    selected.style.outline = '3px solid #64f1cc';
-    selected.focus();
-  }
   function run(action) {
-    if (action === 'controls' || action === 'video' || (selected && ['toggle', 'left', 'right'].includes(action))) {
-      selectControl(action); return;
-    }
     var video = media();
     var command = action === 'toggle' ? (!video || video.paused ? 'play' : 'pause') : action;
     var names = ['player', 'playerjs', 'pjs', 'app'].concat(Object.keys(window));
@@ -68,6 +43,15 @@
       if (button) button.click();
     }
   }
+  function notify(status) {
+    if (window.parent === window.top && parentOrigin === 'https://ex-fs.net')
+      window.parent.postMessage({exsMedia:status}, parentOrigin);
+  }
+  if (document.addEventListener) {
+    document.addEventListener('DOMContentLoaded', function () { notify('ready'); }, {once:true});
+    document.addEventListener('playing', function () { stopped = true; notify('playing'); }, true);
+    document.addEventListener('pointerdown', function () { stopped = true; }, true);
+  }
   function start() {
     if (stopped) return;
     var video = media();
@@ -78,7 +62,7 @@
   window.addEventListener('message', function (event) {
     if (event.source !== window.parent || event.origin !== parentOrigin || !event.data) return;
     var action = event.data.exsCommand;
-    if (!['controls', 'video', 'play', 'pause', 'toggle', 'left', 'right'].includes(action)) return;
+    if (!['play', 'pause', 'toggle', 'left', 'right'].includes(action)) return;
     stopped = true;
     try { run(action); } catch (_) {}
   });

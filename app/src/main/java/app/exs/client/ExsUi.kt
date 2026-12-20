@@ -489,7 +489,7 @@ private fun DetailScreen(state: ExsState, onPlay: (Int) -> Unit, onBack: () -> U
                     Text(detail.description, color = Color(0xFFE1E8F0), fontSize = 17.sp, lineHeight = 25.sp, modifier = Modifier.focusable())
                     if (detail.facts.isNotBlank()) { Spacer(Modifier.height(12.dp)); Text(detail.facts, color = Muted, fontSize = 14.sp, maxLines = 3) }
                     Spacer(Modifier.height(12.dp))
-                    Text("OK — пуск/пауза · ←/→ — перемотка · ↑ — кнопки плеера · ↓ — вернуться к видео · Menu — журнал", color = Muted, fontSize = 13.sp)
+                    Text("OK — пуск/пауза · ←/→ — перемотка · ↑ — озвучка и серии · ↓ — указатель · Назад — закрыть · Menu — журнал", color = Muted, fontSize = 13.sp)
                 }
                 Spacer(Modifier.width(42.dp))
                 PosterImage(detail.card.poster, detail.card.title, Modifier.width(260.dp).aspectRatio(.69f).clip(RoundedCornerShape(22.dp)).border(1.dp, Color(0x445BD6FF), RoundedCornerShape(22.dp)))
@@ -575,6 +575,7 @@ fun PlayerChrome(
     state: ExsState,
     onBack: () -> Unit,
     onRotate: () -> Unit,
+    onChoices: () -> Unit,
 ) {
     var chromeVisible by remember(state.detail?.card?.url) { mutableStateOf(true) }
     LaunchedEffect(state.playerReady) {
@@ -589,9 +590,10 @@ fun PlayerChrome(
                 if (state.error == null) CircularProgressIndicator(color = Cyan)
                 Spacer(Modifier.height(16.dp))
                 Text(state.error ?: "Готовим плеер…", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text("Назад — выйти из просмотра", color = Muted, fontSize = 13.sp)
+                Text(if (state.television) "↑ Озвучка и серии    ↓ Указатель    Назад — выход" else "Назад — выйти из просмотра", color = Muted, fontSize = 13.sp)
             }
         }
+        if (state.television) return@Box
         if (chromeVisible) {
             Row(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color(0xB307111F)).padding(horizontal = 12.dp, vertical = 9.dp),
@@ -600,8 +602,9 @@ fun PlayerChrome(
             ) {
                 PlayerControl("← Назад", onBack)
                 Text(state.detail?.card?.title.orEmpty(), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                PlayerControl("Скрыть", { chromeVisible = false })
-                if (!state.television) PlayerControl("↻ Повернуть", onRotate)
+                PlayerControl("Выбор", onChoices)
+                PlayerControl("×", { chromeVisible = false })
+                if (!state.television) PlayerControl("↻", onRotate)
             }
         } else {
             Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) { PlayerControl("Меню", { chromeVisible = true }) }

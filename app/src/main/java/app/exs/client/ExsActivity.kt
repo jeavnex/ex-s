@@ -45,6 +45,11 @@ class ExsActivity : ComponentActivity() {
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var fullscreenTapPending = false
+    private val controls by lazy {
+        PlayerControls(this, isTelevision, { customView ?: web }) { command("playerMenu", it) }
+    }
+    private val siteAdapter by lazy { assets.open("exfs-adapter.js").bufferedReader().use { it.readText() } }
+    private var playStarted = 0L
     private var playbackSession = 0
     private var closingPlayback = false
     private var authEditing = false
@@ -94,7 +99,7 @@ class ExsActivity : ComponentActivity() {
                     }
                 }
                 if (state.screen == AppScreen.PLAYER) {
-                    PlayerChrome(state, ::handleBack, ::toggleOrientation)
+                    PlayerChrome(state, ::handleBack, ::toggleOrientation, controls::open)
                 }
                 if (state.screen == AppScreen.LOGIN) LoginChrome(state.error, ::handleBack)
             }
@@ -140,8 +145,18 @@ class ExsActivity : ComponentActivity() {
         }
         CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(web, true) }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(web,
-                assets.open("player-frame.js").bufferedReader().use { it.readText() }, setOf("*"))
+            val frameScript = listOf("player-menu.js", "player-frame.js").joinToString("\n") { name ->
+                assets.open(name).bufferedReader().use { it.readText() }
+            }
+            WebViewCompat.addDocumentStartJavaScript(web, frameScript, setOf("*"))
+            // Do not wait for unrelated posters, ads and other providers to finish loading.
+            WebViewCompat.addDocumentStartJavaScript(web, """
+                if (window === window.top && sessionStorage.getItem('exs-pending-v2')) {
+                  document.addEventListener('DOMContentLoaded', function () {
+                    $siteAdapter
+                  }, {once:true});
+                }
+            """.trimIndent(), setOf(SITE_ORIGIN))
         }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             state = state.copy(loading = false, error = "Обновите Android System WebView — он нужен для безопасной работы EX-S.")
@@ -178,7 +193,7 @@ class ExsActivity : ComponentActivity() {
             override fun onPageFinished(view: WebView, url: String?) {
                 if (url != null && DomainPolicy.isAllowedTopLevel(url)) {
                     addLog("Страница загружена: ${safeUrl(url)}")
-                    view.evaluateJavascript(assets.open("exfs-adapter.js").bufferedReader().use { it.readText() }, null)
+                    view.evaluateJavascript(siteAdapter, null)
                     CookieManager.getInstance().flush()
                 }
             }
@@ -205,16 +220,19 @@ class ExsActivity : ComponentActivity() {
                 val container = FrameLayout(this@ExsActivity)
                 container.setBackgroundColor(Color.BLACK)
                 container.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                container.addView(android.widget.Button(this@ExsActivity).apply {
-                    text = "← Назад"
-                    alpha = .8f
-                    isFocusable = !isTelevision
-                    setOnClickListener { handleBack() }
-                }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP or android.view.Gravity.START))
                 if (!isTelevision) container.addView(android.widget.Button(this@ExsActivity).apply {
-                    text = "Повернуть"
-                    alpha = .8f
-                    setOnClickListener { toggleOrientation() }
+                    text = "Меню"
+                    alpha = .78f
+                    setOnClickListener {
+                        android.app.AlertDialog.Builder(this@ExsActivity)
+                            .setItems(arrayOf("Озвучка и серии", "Повернуть", "Выйти из просмотра")) { _, choice ->
+                                when (choice) {
+                                    0 -> controls.open()
+                                    1 -> toggleOrientation()
+                                    else -> handleBack()
+                                }
+                            }.show()
+                    }
                 }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP or android.view.Gravity.END))
                 customContainer = container
                 (window.decorView as ViewGroup).addView(container, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -264,6 +282,7 @@ class ExsActivity : ComponentActivity() {
     private fun play(index: Int) {
         val detail = state.detail ?: return
         addLog("Запуск плеера #$index")
+        playStarted = SystemClock.elapsedRealtime()
         val session = ++playbackSession
         fullscreenTapPending = true
         if (!isTelevision) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
@@ -329,6 +348,7 @@ class ExsActivity : ComponentActivity() {
         when (state.screen) {
             AppScreen.PLAYER -> {
                 if (closingPlayback) return
+                controls.close()
                 playbackSession++
                 closingPlayback = true
                 fullscreenTapPending = false
@@ -395,6 +415,13 @@ class ExsActivity : ComponentActivity() {
             }
         }
         if (state.screen == AppScreen.PLAYER) {
+            if (isTelevision && controls.handle(event)) return true
+            if (isTelevision && (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
+                if (event.action == KeyEvent.ACTION_UP && state.playerReady) {
+                    if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) controls.open() else controls.pointer()
+                }
+                return true
+            }
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) handleBack()
                 return true
@@ -408,8 +435,6 @@ class ExsActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (isTelevision) "toggle" else null
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (isTelevision) "left" else null
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (isTelevision) "right" else null
-                KeyEvent.KEYCODE_DPAD_UP -> if (isTelevision) "controls" else null
-                KeyEvent.KEYCODE_DPAD_DOWN -> if (isTelevision) "video" else null
                 else -> null
             }
             if (action != null) {
@@ -475,7 +500,12 @@ class ExsActivity : ComponentActivity() {
                 val card = old.copy(title = event.optString("title", old.title), poster = event.optString("poster", old.poster), meta = event.optString("meta", old.meta))
                 state = state.copy(detail = MediaDetail(card, event.optString("originalTitle"), event.optString("description"), event.optString("facts"), event.optString("rating"), if (event.isNull("favorite")) null else event.optBoolean("favorite"), players), loading = false, error = null)
             }
-            "playerReady" -> { if (state.screen != AppScreen.PLAYER) return; addLog("Плеер готов: ${safeUrl(event.optString("provider"))}"); state = state.copy(playerReady = true, loading = false, error = null) }
+            "playerMenu" -> if (state.screen == AppScreen.PLAYER && state.playerReady) {
+                val count = event.optJSONArray("groups")?.length()
+                addLog(if (count != null) "Меню плеера: групп $count" else "Выбор передан: ${event.optBoolean("applied")}")
+                controls.receive(event)
+            }
+            "playerReady" -> { if (state.screen != AppScreen.PLAYER) return; addLog("Окно плеера через ${SystemClock.elapsedRealtime() - playStarted} мс: ${safeUrl(event.optString("provider"))}"); state = state.copy(playerReady = true, loading = false, error = null) }
             "fullscreenRequest" -> {
                 // Only tap the adapter's own fullscreen button, once per explicit Play action.
                 // WebView requires a trusted gesture before it will show its fullscreen surface.
@@ -497,7 +527,7 @@ class ExsActivity : ComponentActivity() {
                     }, 200)
                 }
             }
-            "diagnostic" -> if (state.screen == AppScreen.PLAYER) addLog("Плеер: ${event.optString("message")}")
+            "diagnostic" -> if (state.screen == AppScreen.PLAYER) addLog("Плеер +${SystemClock.elapsedRealtime() - playStarted} мс: ${event.optString("message")}")
             "authInput" -> {
                 if (state.screen != AppScreen.LOGIN) return
                 authEditing = true
@@ -527,7 +557,7 @@ class ExsActivity : ComponentActivity() {
             addLog("Поворот плеера: ${newConfig.orientation}; ${newConfig.screenWidthDp}x${newConfig.screenHeightDp}dp")
         }
     }
-    override fun onDestroy() { if (customView != null) hideCustomView(); updateManager.unregister(); web.stopLoading(); web.destroy(); super.onDestroy() }
+    override fun onDestroy() { controls.close(); if (customView != null) hideCustomView(); updateManager.unregister(); web.stopLoading(); web.destroy(); super.onDestroy() }
 
     private fun toggleOrientation() {
         if (isTelevision) return

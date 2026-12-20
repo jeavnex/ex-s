@@ -46,7 +46,8 @@ class UpdateManager(private val activity: Activity) {
                 toast("Установлена EX-S $version")
             }
             !allowed() -> toast("Установка не разрешена. Откройте настройки EX-S и повторите обновление.")
-            apk.exists() && !busy -> install(version)
+            apk.exists() -> install(version)
+            else -> toast("Файл обновления недоступен. Повторите загрузку.")
         }
     }
 
@@ -113,7 +114,7 @@ class UpdateManager(private val activity: Activity) {
     private fun download(release: ReleaseInfo) {
         busy = true
         val progress = AlertDialog.Builder(activity).setTitle("EX-S ${release.version}")
-            .setMessage("Начинаем загрузку…").setCancelable(false).show()
+            .setMessage("Загружено 0 %").setCancelable(false).show()
         dialog = progress
         executor.execute {
             val result = runCatching {
@@ -142,14 +143,17 @@ class UpdateManager(private val activity: Activity) {
                     }
                 }
                 check(bytes == release.size && hash.digest().joinToString("") { "%02x".format(it) } == release.digest)
+                ui { progress.setMessage("Загружено 100 % · Проверяем подпись…") }
                 verify(apk, release.version)
             }
             ui {
                 busy = false
                 progress.dismiss()
                 if (result.isSuccess) {
-                    toast("APK скачан и проверен")
-                    install(release.version)
+                    dialog = AlertDialog.Builder(activity).setTitle("Обновление готово")
+                        .setMessage("EX-S ${release.version} · Загружено 100 %. Подпись проверена.")
+                        .setPositiveButton("Установить") { _, _ -> install(release.version) }
+                        .setNegativeButton("Позже", null).show()
                 } else {
                     apk.delete()
                     AlertDialog.Builder(activity).setTitle("Обновление не установлено")
@@ -188,7 +192,13 @@ class UpdateManager(private val activity: Activity) {
                 activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
             }
-        }.onFailure { toast("Не удалось открыть установщик Android") }
+        }.onFailure {
+            prefs.edit().remove("requested").apply()
+            dialog = AlertDialog.Builder(activity).setTitle("Установщик Android не открылся")
+                .setMessage("Проверьте разрешение на установку приложений для EX-S.")
+                .setPositiveButton("Повторить") { _, _ -> install(version) }
+                .setNegativeButton("Закрыть", null).show()
+        }
     }
 
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_LONG).show()

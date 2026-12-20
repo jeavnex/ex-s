@@ -11,6 +11,10 @@ class DomainPolicyTest {
         assertTrue(DomainPolicy.isAllowedTopLevel("https://www.ex-fs.net/"))
         assertFalse(DomainPolicy.isAllowedTopLevel("https://ex-fs.net.example.com/"))
         assertFalse(DomainPolicy.isAllowedTopLevel("https://777ua.com.ua/register/"))
+        assertFalse(DomainPolicy.isAllowedTopLevel("http://ex-fs.net/"))
+        assertFalse(DomainPolicy.isAllowedTopLevel("https://ex-fs.net:9000/"))
+        assertFalse(DomainPolicy.isAllowedTopLevel("https://a@ex-fs.net/"))
+        assertFalse(DomainPolicy.isAllowedTopLevel("https://other.ex-fs.net/"))
         assertFalse(DomainPolicy.isAllowedTopLevel("javascript:alert(1)"))
     }
 

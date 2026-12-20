@@ -80,4 +80,6 @@ context.EXSApp.command('closePlayer');
 assert.equal(document.getElementById('exs-enter-fullscreen'), null);
 assert.equal(frame.parentElement, panel);
 assert.equal(context.EXSFitPlayer, null);
+assert.equal(video.paused, true, 'Close pauses the active provider');
+assert.equal(frame.getAttribute('src'), 'about:blank', 'Close unloads the provider without network access');
 console.log('Original player fullscreen, resize and iframe preservation: OK');

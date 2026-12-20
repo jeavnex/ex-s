@@ -61,5 +61,33 @@ const responses = {
   assert.equal(catalog.nextPage, '');
   await f.context.EXSApp.command('catalog', {pageUrl:'https://example.com/private'});
   assert.ok(f.events.some(e => e.type === 'error'));
+  const film = 'https://ex-fs.net/film/42-test.html';
+  const page = action => `<html><body><h1>Фильм смотреть онлайн</h1>
+    <div class="view-favorite"><a onclick="doFavorites('42','${action}',0,'showfull')">♥</a></div>
+    <a href="#tab6">EX-FS HD</a><div class="tab-pane" id="tab6"><iframe src="https://media.example/film"></iframe></div>
+    </body></html>`;
+  let action = 'plus';
+  f.context.dle_login_hash = 'fixture';
+  f.context.fetch = async (target, options) => {
+    if (target === film) return {ok: true, text: async () => page(action)};
+    const request = new URL(target);
+    assert.equal(request.origin, 'https://ex-fs.net');
+    assert.equal(request.searchParams.get('fav_id'), '42');
+    assert.equal(request.searchParams.get('action'), action);
+    assert.equal(options.redirect, 'error');
+    action = action === 'plus' ? 'minus' : 'plus';
+    return {ok:true, json:async () => ({success:true})};
+  };
+  await f.context.EXSApp.command('detail', {url:film});
+  assert.equal(f.events.at(-1).title, 'Фильм');
+  assert.equal(f.events.at(-1).players[0].label, 'EX-FS HD');
+  assert.equal(f.events.at(-1).favorite,false);
+  for (const added of [true,false]) {
+    await f.context.EXSApp.command('favorite', {url:film});
+    assert.equal(f.events.at(-2).added, added);
+    assert.equal(f.events.at(-1).favorite,added);
+  }
+  await f.context.EXSApp.command('play', {url:'https://example.com/film.html'});
+  assert.equal(f.events.at(-1).type,'error');
   console.log('Search markup, pagination, login isolation, TV fields and auth restoration: OK');
 })().catch(error => {console.error(error); process.exitCode = 1;});

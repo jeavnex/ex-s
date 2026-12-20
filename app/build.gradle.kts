@@ -12,8 +12,8 @@ android {
         applicationId = "app.exs.client"
         minSdk = 23
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.4.9"
+        versionCode = 15
+        versionName = "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -59,6 +59,8 @@ android {
         compose = true
     }
 
+    testOptions { unitTests.isIncludeAndroidResources = true }
+
     lint {
         abortOnError = true
         warningsAsErrors = false
@@ -78,4 +80,7 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

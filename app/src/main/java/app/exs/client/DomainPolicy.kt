@@ -7,6 +7,7 @@ object DomainPolicy {
 
     private val blockedSuffixes = setOf(
         "777ua.com.ua",
+        "gpartone.com",
         "realanduse.com",
         "deltarockme.com",
         "beesratyou.com",
@@ -25,9 +26,9 @@ object DomainPolicy {
 
     fun isAllowedTopLevel(url: String): Boolean {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
-        if (uri.scheme !in setOf("https", "http")) return false
+        if (uri.scheme != "https" || uri.userInfo != null || uri.port !in setOf(-1, 443)) return false
         val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
-        return host == SITE_HOST || host.endsWith(".$SITE_HOST")
+        return host == SITE_HOST || host == "www.$SITE_HOST"
     }
 
     fun isBlockedResource(url: String): Boolean {

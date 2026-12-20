@@ -76,10 +76,13 @@ data class MediaDetail(
     val description: String = "",
     val facts: String = "",
     val rating: String = "",
+    val favorite: Boolean? = null,
     val players: List<PlayerChoice> = emptyList(),
 )
 
 data class ExsState(
+    val television: Boolean = false,
+    val largeCards: Boolean = false,
     val screen: AppScreen = AppScreen.CATALOG,
     val section: CatalogSection = CatalogSection.HOME,
     val cards: List<MediaCard> = emptyList(),

@@ -1,6 +1,13 @@
 package app.exs.client
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -33,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -44,10 +52,10 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.delay
 
-private val Ink = Color(0xFF07111F)
-private val Panel = Color(0xE6162436)
-private val Cyan = Color(0xFF35D4FF)
-private val Violet = Color(0xFF8B5CF6)
+private val Ink = Color(0xFF090E16)
+private val Panel = Color(0xFF1B2738)
+private val Cyan = Color(0xFF64F1CC)
+private val Violet = Color(0xDF101925)
 private val Muted = Color(0xFFA8B6C8)
 
 @Composable
@@ -65,17 +73,19 @@ fun ExsApp(
     onClearLogs: () -> Unit,
     onShareLogs: () -> Unit,
     onLoadMore: () -> Unit,
+    onFavorite: () -> Unit,
+    onSize: () -> Unit,
 ) {
     MaterialTheme {
         Box(
             Modifier.fillMaxSize().background(
-                Brush.radialGradient(listOf(Color(0xFF173357), Ink), center = Offset(900f, 80f), radius = 1500f)
+                Brush.radialGradient(listOf(Color(0xFF194041), Ink), center = Offset(900f, 80f), radius = 1500f)
             )
         ) {
             when (state.screen) {
                 AppScreen.CATALOG -> CatalogScreen(state, onSection, onOpen, onSearch, onLogin, onRefresh, onUpdate, onDiagnostics, onLoadMore)
-                AppScreen.DETAIL -> DetailScreen(state, onPlay, onBack)
-                AppScreen.DIAGNOSTICS -> DiagnosticsScreen(state, onBack, onClearLogs, onShareLogs)
+                AppScreen.DETAIL -> DetailScreen(state, onPlay, onBack, onFavorite)
+                AppScreen.DIAGNOSTICS -> DiagnosticsScreen(state, onBack, onClearLogs, onShareLogs, onSize, onUpdate)
                 AppScreen.PLAYER, AppScreen.LOGIN -> Unit
             }
             if (state.loading && state.screen != AppScreen.PLAYER) LoadingLayer()
@@ -96,8 +106,8 @@ private fun CatalogScreen(
     onDiagnostics: () -> Unit,
     onLoadMore: () -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val compact = maxWidth < 700.dp || maxHeight < 500.dp
+    Box(Modifier.fillMaxSize()) {
+        val compact = !state.television
         if (compact) PhoneCatalog(state, onSection, onOpen, onSearch, onLogin, onRefresh, onUpdate, onDiagnostics, onLoadMore)
         else TvCatalog(state, onSection, onOpen, onSearch, onLogin, onRefresh, onUpdate, onDiagnostics, onLoadMore)
     }
@@ -115,33 +125,30 @@ private fun PhoneCatalog(
     onDiagnostics: () -> Unit,
     onLoadMore: () -> Unit,
 ) {
+    val landscape = LocalConfiguration.current.screenHeightDp < 480
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f).padding(start = 16.dp, top = 14.dp, end = 16.dp)) {
+        Column(Modifier.weight(1f).padding(start = 16.dp, top = 10.dp, end = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Brand(Modifier.weight(1f), compact = true)
+                if (landscape) SearchBox(state.query, onSearch, Modifier.weight(1f))
+                else Brand(Modifier.weight(1f), compact = true)
+                Spacer(Modifier.width(7.dp))
                 CompactAction(if (state.loggedIn) "Аккаунт" else "Войти", onLogin)
                 Spacer(Modifier.width(7.dp))
                 VersionBadge(state, onUpdate)
                 Spacer(Modifier.width(7.dp))
                 CompactAction("⚙", onDiagnostics)
             }
-            Spacer(Modifier.height(14.dp))
-            SearchBox(state.query, onSearch)
-            Spacer(Modifier.height(13.dp))
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CatalogSection.entries.forEach { section ->
-                    SectionChip(section.label, state.section == section) { onSection(section) }
-                }
+            if (!landscape) {
+                Spacer(Modifier.height(12.dp))
+                SearchBox(state.query, onSearch)
             }
-            Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1f)) {
-                    Text(state.section.label, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                    Text(if (state.section == CatalogSection.FAVORITES) "Закладки аккаунта EX-FS" else "Выберите фильм или сериал", color = Muted, fontSize = 13.sp)
-                }
-                Text("${state.cards.size}", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            FilterBar(state, onSection)
+            Spacer(Modifier.height(8.dp))
+            if (!landscape) {
+                CatalogHeading(state)
+                Spacer(Modifier.height(10.dp))
             }
-            Spacer(Modifier.height(12.dp))
             CatalogGrid(state, onOpen, onRefresh, onLoadMore, compact = true, modifier = Modifier.weight(1f))
         }
         PhoneNavigation(state.section, onSection)
@@ -166,23 +173,13 @@ private fun TvCatalog(
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SearchBox(state.query, onSearch, Modifier.weight(1f))
-                FocusPill("⚙ Журнал", false, onDiagnostics)
+                FocusPill("Настройки", false, onDiagnostics)
                 FocusPill("↻ Обновить", false, onUpdate)
             }
             Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CatalogSection.entries.filterNot { it.primary }.forEach { section ->
-                    SectionChip(section.label, state.section == section) { onSection(section) }
-                }
-            }
+            FilterBar(state, onSection)
             Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1f)) {
-                    Text(state.section.label, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                    Text(if (state.section == CatalogSection.FAVORITES) "Закладки вашего аккаунта EX-FS" else "Стрелки — выбор, OK — открыть", color = Muted, fontSize = 14.sp)
-                }
-                Text("${state.cards.size} материалов", color = Muted, fontSize = 13.sp)
-            }
+            CatalogHeading(state)
             Spacer(Modifier.height(12.dp))
             CatalogGrid(state, onOpen, onRefresh, onLoadMore, compact = false, modifier = Modifier.weight(1f))
         }
@@ -190,18 +187,59 @@ private fun TvCatalog(
 }
 
 @Composable
+private fun CatalogHeading(state: ExsState) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(if (state.query.isBlank()) state.section.label else "Поиск · ${state.query}",
+            modifier = Modifier.weight(1f), color = Color.White, fontSize = if (state.television) 28.sp else 22.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        InfoChip("${state.cards.size}" + if (state.nextPage.isBlank()) "" else "+")
+    }
+}
+
+@Composable
+private fun FilterBar(state: ExsState, onSection: (CatalogSection) -> Unit) {
+    var category by rememberSaveable { mutableStateOf("") }
+    val groups = mapOf("Жанр" to "/genre/", "Год" to "/year/", "Страна" to "/country/")
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        groups.forEach { (name, prefix) ->
+            val selected = state.section.path.startsWith(prefix) && state.query.isBlank()
+            FocusPill(if (selected) state.section.label else "$name  ▾", selected, { category = name }, compact = true)
+        }
+        if (!state.television) FocusPill("Шоу", state.section == CatalogSection.SHOWS, { onSection(CatalogSection.SHOWS) }, compact = true)
+        if (!state.section.primary || state.query.isNotBlank()) FocusPill("Сбросить", false, { onSection(CatalogSection.HOME) }, compact = true)
+    }
+    if (category in groups) Dialog(onDismissRequest = { category = "" }) {
+        val first = remember { FocusRequester() }
+        Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).background(Ink, RoundedCornerShape(22.dp)).padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(category, Modifier.weight(1f), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                FocusPill("Закрыть", false, { category = "" }, compact = true)
+            }
+            Spacer(Modifier.height(12.dp))
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                CatalogSection.entries.filter { it.path.startsWith(groups.getValue(category)) }.forEachIndexed { index, item ->
+                    NavItem(if (item == state.section) "✓" else "·", item.label, item == state.section,
+                        { category = ""; onSection(item) }, if (index == 0) Modifier.focusRequester(first) else Modifier)
+                }
+            }
+        }
+        LaunchedEffect(Unit) { withFrameNanos { }; first.requestFocus() }
+    }
+}
+
+@Composable
 private fun Brand(modifier: Modifier = Modifier, compact: Boolean = false) {
     Column(modifier) {
         Text("EX-S", color = Color.White, fontSize = if (compact) 29.sp else 34.sp, fontWeight = FontWeight.Black)
-        Text("КИНО БЕЗ ШУМА", color = Cyan, fontSize = 9.sp, letterSpacing = 2.sp)
+        Text("КИНО   /   TV", color = Cyan, fontSize = 9.sp, letterSpacing = 2.sp)
     }
 }
 
 @Composable
 private fun TvNavigation(state: ExsState, onSection: (CatalogSection) -> Unit, onLogin: () -> Unit, onUpdate: () -> Unit, onDiagnostics: () -> Unit) {
     val first = remember { FocusRequester() }
-    Column(Modifier.width(180.dp).fillMaxHeight().verticalScroll(rememberScrollState())) {
-        Brand(Modifier.padding(start = 10.dp, bottom = 24.dp))
+    Column(Modifier.width(184.dp).fillMaxHeight().background(Color(0x80090E16), RoundedCornerShape(20.dp)).padding(8.dp).verticalScroll(rememberScrollState())) {
+        Brand(Modifier.padding(start = 10.dp, bottom = 18.dp))
         CatalogSection.entries.filter { it.primary }.forEachIndexed { index, section ->
             NavItem(
                 icon = when (section) {
@@ -226,9 +264,9 @@ private fun TvNavigation(state: ExsState, onSection: (CatalogSection) -> Unit, o
         Spacer(Modifier.height(6.dp))
         VersionBadge(state, onUpdate)
         Spacer(Modifier.height(6.dp))
-        NavItem("⚙", "Диагностика", false, onDiagnostics)
+        NavItem("⚙", "Настройки", false, onDiagnostics)
     }
-    LaunchedEffect(Unit) { if (state.detail == null) runCatching { first.requestFocus() } }
+    LaunchedEffect(Unit) { if (state.detail == null || state.cards.isEmpty()) runCatching { first.requestFocus() } }
 }
 
 @Composable
@@ -262,11 +300,11 @@ private fun NavItem(icon: String, label: String, selected: Boolean, onClick: () 
     var focused by remember { mutableStateOf(false) }
     Row(
         modifier.fillMaxWidth().height(46.dp).onFocusChanged { focused = it.isFocused }.clickable(onClick = onClick)
-            .background(if (selected || focused) Cyan else Color.Transparent, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp),
+            .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(12.dp)).background(if (focused) Cyan else if (selected) Panel else Color.Transparent, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(icon, color = if (selected || focused) Ink else Muted, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(28.dp))
-        Text(label, color = if (selected || focused) Ink else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(icon, color = if (focused) Ink else Cyan, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(28.dp))
+        Text(label, color = if (focused) Ink else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -292,8 +330,9 @@ private fun VersionBadge(state: ExsState, onClick: () -> Unit) {
         UpdateStatus.OUTDATED -> Color(0xFFFFC857)
         else -> Muted
     }
+    var focused by remember { mutableStateOf(false) }
     Column(
-        Modifier.clip(RoundedCornerShape(11.dp)).background(Panel).clickable(onClick = onClick)
+        Modifier.onFocusChanged { focused = it.isFocused }.border(2.dp, if (focused) Cyan else Color.Transparent, RoundedCornerShape(11.dp)).clip(RoundedCornerShape(11.dp)).background(Panel).clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -303,24 +342,15 @@ private fun VersionBadge(state: ExsState, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SectionChip(label: String, selected: Boolean, onClick: () -> Unit) = Text(
-    label,
-    color = if (selected) Ink else Color.White,
-    fontSize = 12.sp,
-    fontWeight = FontWeight.SemiBold,
-    modifier = Modifier.clip(RoundedCornerShape(50)).background(if (selected) Cyan else Panel).clickable(onClick = onClick).padding(horizontal = 13.dp, vertical = 8.dp),
-)
-
-@Composable
 private fun CatalogGrid(state: ExsState, onOpen: (MediaCard) -> Unit, onRefresh: () -> Unit, onLoadMore: () -> Unit, compact: Boolean, modifier: Modifier = Modifier) {
-    val gridState = rememberLazyGridState()
+    val gridState = key(state.section, state.query) { rememberLazyGridState() }
     val restoredCard = remember { FocusRequester() }
-    val restoreUrl = state.detail?.card?.url
+    val restoreUrl = state.detail?.card?.url?.takeIf { url -> state.cards.any { it.url == url } } ?: if (state.detail != null) state.cards.firstOrNull()?.url else null
     var restored by remember { mutableStateOf(false) }
     LaunchedEffect(state.cards, state.loading) {
         val index = state.cards.indexOfFirst { it.url == restoreUrl }
         if (!restored && !compact && index >= 0 && !state.loading) {
-            gridState.scrollToItem(index)
+            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == index }) gridState.scrollToItem(index)
             withFrameNanos { }
             runCatching { restoredCard.requestFocus() }
             restored = true
@@ -333,7 +363,7 @@ private fun CatalogGrid(state: ExsState, onOpen: (MediaCard) -> Unit, onRefresh:
     } else {
         LazyVerticalGrid(
             state = gridState,
-            columns = GridCells.Adaptive(if (compact) 132.dp else 145.dp),
+            columns = GridCells.Adaptive(if (state.largeCards) { if (compact) 170.dp else 195.dp } else if (compact) 120.dp else 140.dp),
             modifier = modifier,
             contentPadding = PaddingValues(start = 4.dp, top = 4.dp, end = 4.dp, bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
@@ -350,11 +380,12 @@ private fun CatalogGrid(state: ExsState, onOpen: (MediaCard) -> Unit, onRefresh:
 
 @Composable
 private fun SearchBox(value: String, onSearch: (String) -> Unit, modifier: Modifier = Modifier) {
+    val manager = LocalFocusManager.current
     var text by remember(value) { mutableStateOf(value) }
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     LaunchedEffect(text) {
-        if (text != value && (text.length >= 2 || text.isEmpty())) { delay(450); onSearch(text) }
+        if (text.trim() != value) { delay(450); onSearch(text) }
     }
     Row(
         modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(16.dp))
@@ -367,14 +398,17 @@ private fun SearchBox(value: String, onSearch: (String) -> Unit, modifier: Modif
         Spacer(Modifier.width(12.dp))
         BasicTextField(
             value = text,
-            onValueChange = { text = it },
+            onValueChange = { text = it.take(120) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSearch(text); manager.clearFocus() }),
             modifier = Modifier.weight(1f),
             interactionSource = interaction,
             textStyle = TextStyle(color = Color.White, fontSize = 18.sp),
             cursorBrush = SolidColor(Cyan),
             singleLine = true,
-            decorationBox = { inner -> if (text.isEmpty()) Text("Поиск фильма или сериала", color = Muted, fontSize = 18.sp); inner() },
+            decorationBox = { inner -> if (text.isEmpty()) Text("По всему каталогу", color = Muted, fontSize = 18.sp); inner() },
         )
+        if (text.isNotEmpty()) FocusPill("×", false, { text = ""; onSearch("") }, compact = true)
     }
 }
 
@@ -409,10 +443,10 @@ private fun MediaPoster(item: MediaCard, onOpen: (MediaCard) -> Unit, modifier: 
 }
 
 @Composable
-private fun DetailScreen(state: ExsState, onPlay: (Int) -> Unit, onBack: () -> Unit) {
+private fun DetailScreen(state: ExsState, onPlay: (Int) -> Unit, onBack: () -> Unit, onFavorite: () -> Unit) {
     val detail = state.detail ?: return
-    BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF10243B), Ink)))) {
-        val compact = maxWidth < 700.dp || maxHeight < 500.dp
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF10243B), Ink)))) {
+        val compact = !state.television
         if (compact) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
                 FocusPill("← Назад", false, onBack)
@@ -427,7 +461,7 @@ private fun DetailScreen(state: ExsState, onPlay: (Int) -> Unit, onBack: () -> U
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                PlayerButtons(detail, onPlay)
+                PlayerButtons(detail, onPlay, onFavorite)
                 if (detail.card.meta.isNotBlank()) {
                     Spacer(Modifier.height(10.dp))
                     InfoChip(detail.card.meta)
@@ -439,7 +473,7 @@ private fun DetailScreen(state: ExsState, onPlay: (Int) -> Unit, onBack: () -> U
             }
         } else {
             Row(Modifier.fillMaxSize().padding(42.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).widthIn(max = 760.dp)) {
+                Column(Modifier.weight(1f).widthIn(max = 760.dp).verticalScroll(rememberScrollState())) {
                     FocusPill("← Назад", false, onBack)
                     Spacer(Modifier.height(30.dp))
                     Text(detail.card.title, color = Color.White, fontSize = 42.sp, lineHeight = 48.sp, fontWeight = FontWeight.Black)
@@ -450,9 +484,9 @@ private fun DetailScreen(state: ExsState, onPlay: (Int) -> Unit, onBack: () -> U
                         if (detail.card.meta.isNotBlank()) InfoChip(detail.card.meta)
                     }
                     Spacer(Modifier.height(16.dp))
-                    PlayerButtons(detail, onPlay)
+                    PlayerButtons(detail, onPlay, onFavorite)
                     Spacer(Modifier.height(20.dp))
-                    Text(detail.description, color = Color(0xFFE1E8F0), fontSize = 17.sp, lineHeight = 25.sp, maxLines = 7, overflow = TextOverflow.Ellipsis)
+                    Text(detail.description, color = Color(0xFFE1E8F0), fontSize = 17.sp, lineHeight = 25.sp, modifier = Modifier.focusable())
                     if (detail.facts.isNotBlank()) { Spacer(Modifier.height(12.dp)); Text(detail.facts, color = Muted, fontSize = 14.sp, maxLines = 3) }
                     Spacer(Modifier.height(12.dp))
                     Text("OK — пуск/пауза · ←/→ — перемотка · ↑ — кнопки плеера · ↓ — вернуться к видео · Menu — журнал", color = Muted, fontSize = 13.sp)
@@ -465,21 +499,25 @@ private fun DetailScreen(state: ExsState, onPlay: (Int) -> Unit, onBack: () -> U
 }
 
 @Composable
-private fun PlayerButtons(detail: MediaDetail, onPlay: (Int) -> Unit) {
+private fun PlayerButtons(detail: MediaDetail, onPlay: (Int) -> Unit, onFavorite: () -> Unit) {
+    if (detail.players.isEmpty()) {
+        Text("Нет доступных плееров", color = Muted)
+    }
     val firstPlayer = remember { FocusRequester() }
-    LaunchedEffect(detail.players) {
+    if (detail.players.isNotEmpty()) LaunchedEffect(detail.players) {
         withFrameNanos { }
         runCatching { firstPlayer.requestFocus() }
     }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        detail.players.ifEmpty { listOf(PlayerChoice(0, "Смотреть")) }.forEachIndexed { position, player ->
+        detail.favorite?.let { FocusPill(if (it) "♥ Убрать" else "♡ В избранное", it, onFavorite) }
+        detail.players.forEachIndexed { position, player ->
             FocusPill(if (position == 0) "▶ ${player.label}" else player.label, position == 0, onClick = { onPlay(player.index) }, modifier = if (position == 0) Modifier.focusRequester(firstPlayer) else Modifier)
         }
     }
 }
 
 @Composable
-private fun DiagnosticsScreen(state: ExsState, onBack: () -> Unit, onClear: () -> Unit, onShare: () -> Unit) {
+private fun DiagnosticsScreen(state: ExsState, onBack: () -> Unit, onClear: () -> Unit, onShare: () -> Unit, onSize: () -> Unit, onUpdate: () -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
     val clipboard = LocalClipboardManager.current
@@ -494,17 +532,23 @@ private fun DiagnosticsScreen(state: ExsState, onBack: () -> Unit, onClear: () -
     Column(Modifier.fillMaxSize().padding(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FocusPill("← Назад", false, onBack, compact = true, modifier = Modifier.focusRequester(first))
-            Text("Диагностика EX-S", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text("Настройки", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(12.dp))
-        Text("Откройте фильм и плеер, вернитесь сюда, затем нажмите «Копировать» или «Отправить». Пароли и cookies в журнал не записываются.", color = Muted, fontSize = 13.sp)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FocusPill(if (state.largeCards) "Постеры · крупные" else "Постеры · обычные", state.largeCards, onSize, compact = true)
+            FocusPill("EX-S ${BuildConfig.VERSION_NAME} · Проверить", false, onUpdate, compact = true)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("Диагностика", color = Cyan, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        if (LocalConfiguration.current.screenHeightDp >= 480) Text("Повторите проблему и вернитесь сюда. Перед отправкой проверьте журнал.", color = Muted, fontSize = 13.sp)
         Spacer(Modifier.height(12.dp))
         Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xCC050B13), RoundedCornerShape(12.dp)).padding(12.dp)) {
             SelectionContainer {
                 Text(
                     if (state.logs.isEmpty()) "Журнал пока пуст." else report,
                     color = Color(0xFFD8E4F0), fontSize = 11.sp, lineHeight = 16.sp,
-                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).focusable(),
                 )
             }
         }
@@ -518,11 +562,11 @@ private fun DiagnosticsScreen(state: ExsState, onBack: () -> Unit, onClear: () -
 }
 
 @Composable
-fun LoginChrome(onBack: () -> Unit) {
+fun LoginChrome(error: String?, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(Ink).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
         PlayerControl("← Назад", onBack)
         Spacer(Modifier.width(12.dp))
-        Text("Вход EX-FS · На TV: ↑/↓ — поле, OK — ввод, Назад — закрыть клавиатуру", color = Color.White, fontSize = 12.sp)
+        Text(error ?: "Вход EX-FS · На TV: ↑/↓ — поле, OK — ввод, Назад — закрыть клавиатуру", color = Color.White, fontSize = 12.sp)
     }
 }
 
@@ -542,10 +586,10 @@ fun PlayerChrome(
     Box(Modifier.fillMaxSize()) {
         if (!state.playerReady) {
             Column(Modifier.fillMaxSize().background(Color.Black), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                CircularProgressIndicator(color = Cyan)
+                if (state.error == null) CircularProgressIndicator(color = Cyan)
                 Spacer(Modifier.height(16.dp))
-                Text("Готовим плеер…", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text("Страница сайта скрыта", color = Muted, fontSize = 13.sp)
+                Text(state.error ?: "Готовим плеер…", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text("Назад — выйти из просмотра", color = Muted, fontSize = 13.sp)
             }
         }
         if (chromeVisible) {
@@ -557,7 +601,7 @@ fun PlayerChrome(
                 PlayerControl("← Назад", onBack)
                 Text(state.detail?.card?.title.orEmpty(), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 PlayerControl("Скрыть", { chromeVisible = false })
-                PlayerControl("↻ Повернуть", onRotate)
+                if (!state.television) PlayerControl("↻ Повернуть", onRotate)
             }
         } else {
             Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) { PlayerControl("Меню", { chromeVisible = true }) }
@@ -580,20 +624,21 @@ private fun PlayerControl(label: String, onClick: () -> Unit, accent: Boolean = 
 
 @Composable
 private fun PosterImage(url: String, title: String?, modifier: Modifier, onError: () -> Unit = {}) {
-    val request = ImageRequest.Builder(LocalContext.current).data(url).crossfade(true).build()
+    val context = LocalContext.current
+    val request = remember(context, url) { ImageRequest.Builder(context).data(url).crossfade(true).build() }
     AsyncImage(model = request, contentDescription = title, modifier = modifier.background(Color(0xFF17283B)), contentScale = ContentScale.Crop, onError = { onError() })
 }
 
 @Composable private fun InfoChip(text: String) = Text(text, color = Color.White, fontSize = 13.sp, modifier = Modifier.background(Color(0x5535D4FF), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp))
 
 @Composable
-private fun FocusPill(label: String, selected: Boolean, onClick: () -> Unit, compact: Boolean = false, modifier: Modifier = Modifier) {
+private fun FocusPill(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
     Text(
-        label, color = if (selected || focused) Ink else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+        label, color = if (focused) Ink else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
         modifier = modifier.onFocusChanged { focused = it.isFocused }.clickable(onClick = onClick)
-            .background(if (selected || focused) Cyan else Panel, RoundedCornerShape(12.dp))
-            .border(1.dp, if (selected || focused) Cyan else Color(0x334A6480), RoundedCornerShape(12.dp))
+            .background(if (focused) Cyan else if (selected) Color(0xFF176050) else Panel, RoundedCornerShape(12.dp))
+            .border(if (focused) 3.dp else 1.dp, if (selected || focused) Cyan else Color(0x334A6480), RoundedCornerShape(12.dp))
             .padding(horizontal = if (compact) 12.dp else 17.dp, vertical = if (compact) 10.dp else 12.dp),
     )
 }
